@@ -24,7 +24,6 @@ the legacy sheet), fits the isotonic inverse, and emits the committed C++ LUT
 header plus diagnostics. PIL is imported lazily (only the CLI needs it).
 """
 import argparse
-import datetime
 import json
 import os
 import re
@@ -251,7 +250,11 @@ def _patch_mean(img, sx, sy, layout, r, c):
     iy0 = int(round(y0 * sy)); iy1 = int(round(y1 * sy))
     crop = img.crop((ix0, iy0, ix1, iy1))
     data = crop.tobytes()
-    return (sum(data) / len(data)) if data else 255.0
+    if not data:
+        raise ValueError(
+            "empty sample crop for patch (r=%d, c=%d): scan too small or blank"
+            % (r, c))
+    return sum(data) / len(data)
 
 
 def measure_table(img, layout):
@@ -273,14 +276,22 @@ def measure_table(img, layout):
     if layout["anchor_mode"] == "per_row":
         for r, row in enumerate(rows):
             rw = means[r][0]; rb = means[r][-1]; span = rw - rb
+            if span <= 0:
+                raise ValueError(
+                    "row %d anchors collapsed (white=%.1f, black=%.1f): "
+                    "degenerate/blank scan" % (r, rw, rb))
             for c, pct in enumerate(row):
-                m = (rw - means[r][c]) / span if span > 0 else 0.0
+                m = (rw - means[r][c]) / span
                 results.append((pct / 100.0, max(0.0, min(1.0, m))))
     else:
         rw = means[0][0]; rb = means[-1][-1]; span = rw - rb
+        if span <= 0:
+            raise ValueError(
+                "global anchors collapsed (white=%.1f, black=%.1f): "
+                "degenerate/blank scan" % (rw, rb))
         for r, row in enumerate(rows):
             for c, pct in enumerate(row):
-                m = (rw - means[r][c]) / span if span > 0 else 0.0
+                m = (rw - means[r][c]) / span
                 results.append((pct / 100.0, max(0.0, min(1.0, m))))
     return results
 
@@ -359,16 +370,24 @@ def load_lut_from_header(path):
 
 # --- Gate -------------------------------------------------------------------
 
-def gate_check(table):
+def gate_check(table, row_size=None):
     """Apply the Task 5 gate to a measured (target, measured) table.
 
     Thresholds (spec Step 4): MAE(10-90) <= 5.5 pts; |err@80%| <= 8 pts;
-    |err@10%| <= 4 pts; no adjacent measured drop > 6 pts within [0.10, 0.90].
-    Returns (passed, details).
+    |err@10%| <= 4 pts; no within-row measured drop > 6 pts within [0.10, 0.90].
+
+    The kink rule tests TONE monotonicity. When row_size is given (v2 per-row
+    anchored sheets), kinks are computed WITHIN each row, and cross-row density
+    jumps are reported separately as informational "spatial" — they are a
+    printer spatial non-uniformity outside the 1D LUT's scope (see
+    measurements/lut.md), so they do not fail the gate. When row_size is None
+    (legacy global-anchor sheet), kinks use the sorted table as before and
+    "spatial" is empty. Returns (passed, details).
     """
     pts = sorted((t, m) for (t, m) in table if 0.10 <= t <= 0.90)
     if not pts:
-        return False, {"mae": 999.0, "err80": 999.0, "err10": 999.0, "kinks": []}
+        return False, {"mae": 999.0, "err80": 999.0, "err10": 999.0,
+                       "kinks": [], "spatial": []}
     mae = sum(abs(m - t) for t, m in pts) / len(pts) * 100.0
 
     def err_at(target):
@@ -377,10 +396,30 @@ def gate_check(table):
 
     err80 = err_at(0.80)
     err10 = err_at(0.10)
-    kinks = [(t0, t1) for (t0, m0), (t1, m1) in zip(pts, pts[1:])
-             if m0 - m1 > 0.06]
+
+    kinks, spatial = [], []
+    if row_size:
+        rows = [table[i:i + row_size] for i in range(0, len(table), row_size)]
+        for row in rows:
+            rin = sorted((t, m) for (t, m) in row if 0.10 <= t <= 0.90)
+            for (t0, m0), (t1, m1) in zip(rin, rin[1:]):
+                if m0 - m1 > 0.06:
+                    kinks.append((t0, t1))
+        for ra, rb in zip(rows, rows[1:]):
+            ain = [(t, m) for (t, m) in ra if 0.10 <= t <= 0.90]
+            b_in = [(t, m) for (t, m) in rb if 0.10 <= t <= 0.90]
+            if ain and b_in:
+                last = max(ain)    # highest-target in-range patch of row ra
+                first = min(b_in)  # lowest-target in-range patch of row rb
+                if last[1] - first[1] > 0.06:
+                    spatial.append((last[0], first[0]))
+    else:
+        kinks = [(t0, t1) for (t0, m0), (t1, m1) in zip(pts, pts[1:])
+                 if m0 - m1 > 0.06]
+
     passed = mae <= 5.5 and err80 <= 8.0 and err10 <= 4.0 and not kinks
-    return passed, {"mae": mae, "err80": err80, "err10": err10, "kinks": kinks}
+    return passed, {"mae": mae, "err80": err80, "err10": err10,
+                    "kinks": kinks, "spatial": spatial}
 
 
 def _region_errors(table):
@@ -419,6 +458,11 @@ def main(argv=None):
                    help="scan date for provenance (default: scan file mtime date)")
     args = p.parse_args(argv)
 
+    rc = 0
+    if args.emit_header and args.scan_date is None:
+        p.error("--emit-header requires --scan-date (explicit, reproducible "
+                "provenance; file mtime is not stable across copies)")
+
     from PIL import Image  # lazy: the fit core does not need PIL
 
     layout = load_layout(args.layout)
@@ -436,11 +480,17 @@ def main(argv=None):
         print("  %-18s %.2f" % (name, val))
 
     if args.gate:
-        passed, det = gate_check(table)
+        row_size = layout["cols"] if layout.get("anchor_mode") == "per_row" else None
+        passed, det = gate_check(table, row_size)
         print("GATE: MAE(10-90)=%.2f (<=5.5)  err@80%%=%.2f (<=8)  "
-              "err@10%%=%.2f (<=4)  kinks=%d" %
+              "err@10%%=%.2f (<=4)  within-row kinks=%d" %
               (det["mae"], det["err80"], det["err10"], len(det["kinks"])))
+        if det["spatial"]:
+            print("GATE: spatial (informational; cross-row density variance, "
+                  "not gated): %d jump(s)" % len(det["spatial"]))
         print("GATE: %s" % ("PASS" if passed else "FAIL"))
+        if not passed:
+            rc = 1
 
     if args.emit_header:
         if (args.gamma is None) == (args.transform_lut is None):
@@ -467,7 +517,7 @@ def main(argv=None):
             print("  best_gamma=%.2f  best_gamma_mae(10-90)=%.2f points"
                   % (bg, bmae * 100))
             print("  isotonic_floor_mae(10-90)=%.2f points  "
-                  "(expected fresh-print MAE)" % (floor * 100))
+                  "(monotone-correction residual on this scan)" % (floor * 100))
             dev_hl, dev_sh = [], []
             for i in range(1, 100):
                 pv = i / 100.0
@@ -493,10 +543,7 @@ def main(argv=None):
                       "clamped: %s" % (m_max * 100,
                       ", ".join("%.0f%%" % (t * 100) for t in sat)))
 
-        scan_date = args.scan_date
-        if scan_date is None:
-            scan_date = datetime.date.fromtimestamp(
-                os.path.getmtime(args.scan)).strftime("%Y-%m-%d")
+        scan_date = args.scan_date  # required with --emit-header (checked above)
         header = write_lut_header(lut, scan=args.scan, job=args.job,
                                   transform=transform_desc, scan_date=scan_date)
         outdir = os.path.dirname(os.path.abspath(args.emit_header))
@@ -506,7 +553,7 @@ def main(argv=None):
             f.write(header)
         print("wrote %s" % args.emit_header)
 
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

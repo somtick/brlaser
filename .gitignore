@@ -1,3 +1,4 @@
 *~
 build/
 measurements/scans/
+__pycache__/

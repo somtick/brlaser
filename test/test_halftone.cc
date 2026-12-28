@@ -1,6 +1,7 @@
 // Tests for the 8-bit grayscale row converter.
 #include "lest.hpp"
 #include <stdint.h>
+#include <cmath>
 #include <vector>
 #include "../src/halftone.h"
 #include "../src/luts/smooth.h"
@@ -268,7 +269,21 @@ const lest::test specification[] = {
       lones += count_bits(lc.convert(row.data()));
       gones += count_bits(gc.convert(row.data()));
     }
-    EXPECT(( lones != gones ));
+    // Exact expected ink counts for both paths over one 12x12 tile, computed
+    // from the tone curves + cluster screen (robust: not a narrow-margin
+    // inequality that a LUT re-fit could silently collapse).
+    const unsigned vl = kSmoothToneLut[128];
+    const unsigned vg = static_cast<unsigned>(
+        std::lround(255.0 * std::pow(128 / 255.0, tuning::kSmoothGamma)));
+    unsigned expect_l = 0, expect_g = 0;
+    for (int y = 0; y < 12; ++y)
+      for (int x = 0; x < 12; ++x) {
+        if (vl == 255u || vl > kCluster45[y][x]) ++expect_l;
+        if (vg == 255u || vg > kCluster45[y][x]) ++expect_g;
+      }
+    EXPECT(( lones == expect_l ));
+    EXPECT(( gones == expect_g ));
+    EXPECT(( expect_l != expect_g ));  // LUT and gamma genuinely differ at gray 128
   },
 
   "smooth gradients LUT keeps white and black pure", [] {

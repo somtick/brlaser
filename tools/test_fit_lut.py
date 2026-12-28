@@ -16,9 +16,12 @@
 # You should have received a copy of the GNU General Public License
 # along with brlaser.  If not, see <http://www.gnu.org/licenses/>.
 """Unit tests for the isotonic dot-gain fit core (tools/fit_lut.py)."""
+import contextlib
+import io
 import os
 import re
 import sys
+import tempfile
 import unittest
 
 from PIL import Image, ImageDraw
@@ -181,6 +184,132 @@ class TestSyntheticFit(unittest.TestCase):
         self.assertEqual(lut[0], 0)
         self.assertEqual(lut[255], 255)
         self.assertTrue(all(b >= a for a, b in zip(lut, lut[1:])))
+
+
+# --- CLI-level test helpers (synthetic v2 scans) ---------------------------
+
+def _render_v2_scan(layout, flat_intermediates=False, scale=2):
+    """Render a synthetic v2 ramp scan. Row anchors (first/last col) are always
+    correct; intermediates are correct unless flat_intermediates (then all 50%
+    gray, which fails the gate on MAE without being degenerate)."""
+    w = int(layout["page_w_pt"] * scale)
+    h = int(layout["page_h_pt"] * scale)
+    img = Image.new("L", (w, h), 255)
+    draw = ImageDraw.Draw(img)
+    cw = layout["cell_w_pt"]; ch = layout["cell_h_pt"]
+    mx = layout["margin_x_pt"]; mt = layout["margin_top_pt"]
+    pinset = layout["patch_inset_x_pt"]; pw = layout["patch_w_pt"]
+    poff = layout["patch_offset_y_pt"]; ph = layout["patch_h_pt"]
+    for r, row in enumerate(layout["row_coverage_pct"]):
+        last = len(row) - 1
+        for c, pct in enumerate(row):
+            anchor = (c == 0 or c == last)
+            gray = 128 if (flat_intermediates and not anchor) \
+                else int(round(255 * (1 - pct / 100.0)))
+            px = mx + c * cw + pinset
+            py = mt + r * ch + poff
+            x0 = int(round(px * scale)); y0 = int(round(py * scale))
+            x1 = int(round((px + pw) * scale)); y1 = int(round((py + ph) * scale))
+            draw.rectangle([x0, y0, x1, y1], fill=gray)
+    return img
+
+
+def _write_scan(layout, flat_intermediates=False):
+    fd, path = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    _render_v2_scan(layout, flat_intermediates=flat_intermediates).save(path)
+    return path
+
+
+class TestGateCheckRowAware(unittest.TestCase):
+    """Minor 7: the kink gate is within-row (tone); cross-row jumps are spatial."""
+
+    def test_within_row_drop_is_a_kink(self):
+        from fit_lut import gate_check
+        passed, det = gate_check([(0.2, 0.5), (0.4, 0.1)], row_size=2)
+        self.assertTrue(det["kinks"])
+        self.assertFalse(passed)
+
+    def test_cross_row_jump_is_spatial_not_kink(self):
+        from fit_lut import gate_check
+        table = [(0.2, 0.2), (0.4, 0.4), (0.6, 0.1), (0.8, 0.2)]
+        passed, det = gate_check(table, row_size=2)
+        self.assertEqual(det["kinks"], [])
+        self.assertTrue(det["spatial"])
+
+    def test_legacy_sorted_adjacent_when_no_row_size(self):
+        from fit_lut import gate_check
+        passed, det = gate_check([(0.2, 0.5), (0.4, 0.1)])
+        self.assertTrue(det["kinks"])
+        self.assertEqual(det["spatial"], [])
+
+
+class TestDegenerateScanGuard(unittest.TestCase):
+    """Minor 4: a collapsed-anchor (flat/blank) scan must error, not fit garbage."""
+
+    def test_flat_scan_raises(self):
+        from fit_lut import load_v2_layout, measure_table
+        layout = load_v2_layout()
+        img = Image.new("L", (int(layout["page_w_pt"] * 2),
+                              int(layout["page_h_pt"] * 2)), 200)
+        with self.assertRaises(ValueError):
+            measure_table(img, layout)
+
+
+class TestScanDateRequired(unittest.TestCase):
+    """Minor 6: --emit-header must be given an explicit --scan-date."""
+
+    def test_emit_header_without_scan_date_errors(self):
+        from fit_lut import main
+        fd, tmp = tempfile.mkstemp(suffix=".h")
+        os.close(fd); os.unlink(tmp)
+        with self.assertRaises(SystemExit):
+            main(["no-such-scan.png", "--layout", "v2", "--gamma", "1.0",
+                  "--emit-header", tmp])
+
+
+class TestGateExitCode(unittest.TestCase):
+    """Minor 1: --gate must return non-zero on FAIL (CI wrappers read the code)."""
+
+    def _run_gate(self, flat):
+        from fit_lut import load_v2_layout, main
+        layout = load_v2_layout()
+        scan = _write_scan(layout, flat_intermediates=flat)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                return main([scan, "--layout", "v2", "--gate"])
+        finally:
+            os.unlink(scan)
+
+    def test_failing_scan_returns_1(self):
+        self.assertEqual(self._run_gate(flat=True), 1)
+
+    def test_clean_scan_returns_0(self):
+        self.assertEqual(self._run_gate(flat=False), 0)
+
+
+class TestFloorLabel(unittest.TestCase):
+    """Minor 2: the floor diagnostic is a residual, not a fresh-print prediction."""
+
+    def test_label_relabelled(self):
+        from fit_lut import load_v2_layout, main
+        layout = load_v2_layout()
+        scan = _write_scan(layout, flat_intermediates=False)
+        fd, tmp = tempfile.mkstemp(suffix=".h")
+        os.close(fd)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                main([scan, "--layout", "v2", "--gamma", "1.0",
+                      "--emit-header", tmp, "--scan-date", "2026-12-28"])
+            out = buf.getvalue()
+        finally:
+            os.unlink(scan)
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        self.assertIn("monotone-correction residual", out)
+        self.assertNotIn("expected fresh-print MAE", out)
 
 
 if __name__ == "__main__":
