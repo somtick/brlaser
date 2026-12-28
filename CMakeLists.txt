@@ -215,6 +215,7 @@ add_test(test_halftone test_halftone)
 add_test(test_screens test_screens)
 add_test(NAME test_ppd COMMAND test_ppd ${CMAKE_BINARY_DIR}/ppd/br1610.ppd)
 add_test(NAME test_8bit_e2e COMMAND bash ${CMAKE_SOURCE_DIR}/test/test_8bit_e2e.sh $<TARGET_FILE:rastertobrlaser> $<TARGET_FILE:mkrast8> ${CMAKE_BINARY_DIR} $<TARGET_FILE:brdecode>)
+add_test(NAME test_fit_lut COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/test_fit_lut.py)
 
 # Autotools-style "make check" command
 add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND})
