@@ -4,9 +4,11 @@ Recorded 2026-12-28, after landing the SmoothGradients dot-gain LUT. These are
 candidate next steps grouped by direction — a menu, not a commitment.
 
 **Current state:** SmoothGradients uses a calibrated 600-dpi dot-gain LUT
-(`src/luts/smooth.h`, LUT v0), merged to `master` and pushed to `fork`
-(somtick/brlaser); the printer is live with it. TextSharp, Graphics, Image,
-Diagram and HighContrast are unchanged. Bench record: `measurements/lut.md`.
+(`src/luts/smooth.h`, **LUT v1** — re-fit from the clean v2 scan; bench MAE
+2.68 vs v0's 4.53), committed to `master`; the printer is live with it. The
+`fork` remote last saw the pre-v1 state — re-push to sync. TextSharp, Graphics,
+Image, Diagram and HighContrast are unchanged. Bench record:
+`measurements/lut.md`.
 
 ## 1. Polish the landed LUT (quick, low-risk)
 
@@ -32,8 +34,10 @@ confirmation print cut MAE(10–90) 4.53→2.68, err@80% 2.44→0.53, err@10%
   paper" per the plan) or trust the offline re-fit + gate on the existing scan;
   (c) adoption criteria / when to overwrite `src/luts/smooth.h`.
 
-### 1b. Deferred review minors (from the LUT branch's final review)
-Tool/test hygiene; none block the printer:
+### 1b. Deferred review minors — ✓ DONE 2026-12-28 (commit 0bbae58)
+All seven addressed test-first; full suite green; the v1 gate now reads
+**PASS** (within-row kink rule, cross-row jumps demoted to informational
+spatial). What was fixed:
 - `tools/fit_lut.py --gate` exits 0 even on `GATE: FAIL` — should exit 1 (a CI
   wrapper would misread PASS).
 - `isotonic_floor_mae` still prints "(expected fresh-print MAE)" — relabel to
