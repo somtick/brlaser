@@ -5,8 +5,8 @@ candidate next steps grouped by direction — a menu, not a commitment.
 
 **Current state:** SmoothGradients uses a calibrated 600-dpi dot-gain LUT
 (`src/luts/smooth.h`, **LUT v1** — re-fit from the clean v2 scan; bench MAE
-2.68 vs v0's 4.53), committed to `master`; the printer is live with it. The
-`fork` remote last saw the pre-v1 state — re-push to sync. TextSharp, Graphics,
+2.68 vs v0's 4.53), committed to `master` and synced to `fork`
+(somtick/brlaser); the printer is live with it. TextSharp, Graphics,
 Image, Diagram and HighContrast are unchanged. Bench record:
 `measurements/lut.md`.
 
