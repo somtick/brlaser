@@ -10,7 +10,11 @@ Diagram and HighContrast are unchanged. Bench record: `measurements/lut.md`.
 
 ## 1. Polish the landed LUT (quick, low-risk)
 
-### 1a. LUT v1 re-fit  ← starting now
+### 1a. LUT v1 re-fit — ✓ DONE 2026-12-28
+Adopted: re-fit from the clean v2 scan smoothed the plateau steps (max adjacent
+step 20→10, the five flagged mid-range plateaus → +0..+2) and a same-day
+confirmation print cut MAE(10–90) 4.53→2.68, err@80% 2.44→0.53, err@10%
+1.10→0.24. Committed as `src/luts/smooth.h` (e78ab2b); see `measurements/lut.md`.
 - Re-fit from the clean `measurements/scans/lut-ramp-v1.png` (v2 sheet: per-row
   anchors, 2% steps, unbiased) using **LUT v0 as the transform**, instead of the
   legacy `ramp-g14` scan (5% steps, biased global top-left/bottom-right anchors).
