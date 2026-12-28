@@ -17,13 +17,21 @@
 # along with brlaser.  If not, see <http://www.gnu.org/licenses/>.
 """Unit tests for the isotonic dot-gain fit core (tools/fit_lut.py)."""
 import os
+import re
 import sys
 import unittest
+
+from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fit_lut import (pava, build_lut, make_inverse, fit_response,
                      best_gamma, isotonic_floor_mae)
+
+
+def _write_header(lut, **meta):
+    from fit_lut import write_lut_header
+    return write_lut_header(lut, **meta)  # returns the header text
 
 
 class TestPava(unittest.TestCase):
@@ -110,6 +118,69 @@ class TestDiagnostics(unittest.TestCase):
         measured = [0.2, 0.4, 0.3, 0.8]                     # 0.6 target dips to 0.3
         floor = isotonic_floor_mae(targets, measured, gamma_used, response)
         self.assertGreater(floor, 0.0)
+
+
+class TestHeaderWriter(unittest.TestCase):
+    def test_deterministic_and_well_formed(self):
+        lut = list(range(256))
+        a = _write_header(lut, scan="x.png", job="j", transform="gamma 1.40",
+                          scan_date="2026-12-28")
+        b = _write_header(lut, scan="x.png", job="j", transform="gamma 1.40",
+                          scan_date="2026-12-28")
+        self.assertEqual(a, b)                       # deterministic bytes
+        self.assertIn("kSmoothToneLut[256]", a)
+        self.assertIn("LUTS_SMOOTH_H", a)
+        self.assertIn("do not edit", a)
+        # Exactly 256 integer values in the LUT array body (the plan's
+        # count(",")==255 proxy is wrong: the GPL prose carries commas).
+        body = a.split("kSmoothToneLut[256] = {", 1)[1].split("}", 1)[0]
+        self.assertEqual(len(re.findall(r"\d+", body)), 256)
+
+
+class TestSyntheticV2Normalization(unittest.TestCase):
+    def _render_synthetic(self, layout, scale=2):
+        w = int(layout["page_w_pt"] * scale)
+        h = int(layout["page_h_pt"] * scale)
+        img = Image.new("L", (w, h), 255)  # white A4
+        draw = ImageDraw.Draw(img)
+        cw = layout["cell_w_pt"]; ch = layout["cell_h_pt"]
+        mx = layout["margin_x_pt"]; mt = layout["margin_top_pt"]
+        pinset = layout["patch_inset_x_pt"]; pw = layout["patch_w_pt"]
+        poff = layout["patch_offset_y_pt"]; ph = layout["patch_h_pt"]
+        for r, row in enumerate(layout["row_coverage_pct"]):
+            for c, pct in enumerate(row):
+                px = mx + c * cw + pinset
+                py = mt + r * ch + poff
+                gray = int(round(255 * (1 - pct / 100.0)))
+                x0 = int(round(px * scale)); y0 = int(round(py * scale))
+                x1 = int(round((px + pw) * scale)); y1 = int(round((py + ph) * scale))
+                draw.rectangle([x0, y0, x1, y1], fill=gray)
+        return img
+
+    def test_recovers_known_coverages(self):
+        from fit_lut import load_v2_layout, measure_table
+        layout = load_v2_layout()
+        img = self._render_synthetic(layout)
+        table = measure_table(img, layout)
+        # 7 rows x 9 cols = 63 patches; per-row normalization must recover every
+        # target (anchors and intermediates) within 2 coverage points.
+        self.assertEqual(len(table), 63)
+        for (t, m) in table:
+            self.assertLess(abs(m - t), 0.02, "target %.3f measured %.3f" % (t, m))
+
+
+class TestSyntheticFit(unittest.TestCase):
+    def test_lut_inverts_known_nonlinear_response(self):
+        # A response m = s**0.7 (a stand-in printer curve); the fitted LUT should
+        # invert it: build_lut(make_inverse(fit_response(pts))) is monotone with
+        # pure endpoints.
+        from fit_lut import fit_response, make_inverse, build_lut
+        pts = [(i / 20.0, (i / 20.0) ** 0.7) for i in range(21)]
+        inv = make_inverse(fit_response(pts))
+        lut = build_lut(inv, 256)
+        self.assertEqual(lut[0], 0)
+        self.assertEqual(lut[255], 255)
+        self.assertTrue(all(b >= a for a, b in zip(lut, lut[1:])))
 
 
 if __name__ == "__main__":
