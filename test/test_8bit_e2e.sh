@@ -187,8 +187,16 @@ rc_s1200=$?
 set -e
 [ "$rc_s600" -eq 0 ] && grep -q 'PAGE: 1 1' "$TMP/err_s600" || { echo "case14: SmoothGradients@600 failed"; cat "$TMP/err_s600"; exit 1; }
 [ "$rc_s1200" -eq 0 ] && grep -q 'PAGE: 1 1' "$TMP/err_s1200" || { echo "case14: SmoothGradients@1200 failed"; cat "$TMP/err_s1200"; exit 1; }
-if cmp -s "$TMP/out_smooth600.prn" "$TMP/out_smooth1200.prn"; then
-  echo "case14: 600 and 1200 SmoothGradients output identical (gate not applied)"; exit 1
+# Compare the decoded BITMAPS, not the raw .prn: the PJL headers always differ
+# by resolution (RESOLUTION / PAPERFEEDSPEED / &u / *t), so a raw-output differ
+# assertion passes even if the 600-dpi gate were removed. The tone data must
+# differ in the bitmap (LUT at 600 vs gamma at 1200); if the gate broke so both
+# resolutions used the same curve, the bitmaps would be identical.
+"$BRDECODE" "$TMP/out_smooth600.prn" > /dev/null 2> "$TMP/br_s600.err"
+"$BRDECODE" "$TMP/out_smooth1200.prn" > /dev/null 2> "$TMP/br_s1200.err"
+[ -f "$TMP/out_smooth600.prn-1.pbm" ] && [ -f "$TMP/out_smooth1200.prn-1.pbm" ] || { echo "case14: brdecode produced no bitmaps"; cat "$TMP/br_s600.err" "$TMP/br_s1200.err"; exit 1; }
+if cmp -s "$TMP/out_smooth600.prn-1.pbm" "$TMP/out_smooth1200.prn-1.pbm"; then
+  echo "case14: 600 and 1200 SmoothGradients BITMAPS identical (600-dpi gate not applied)"; exit 1
 fi
 
 echo "test_8bit_e2e: OK"
