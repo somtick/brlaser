@@ -35,12 +35,18 @@ enum class halftone_mode : uint8_t {
 };
 
 // Kept a C++11 aggregate (fields only, static factories) so callers and tests
-// can brace-initialize it in field order: mode, sharpen_amount, gamma, threshold.
+// can brace-initialize it in field order: mode, sharpen_amount, gamma, threshold,
+// smooth_lut.
 struct halftone_options {
   halftone_mode mode;
   double sharpen_amount;
   double gamma;
   unsigned threshold;
+  // When true and mode==smooth_gradients, use the calibrated dot-gain LUT
+  // (kSmoothToneLut) instead of the gamma tone curve. options_from_header gates
+  // this to 600 dpi; other resolutions fall back to gamma. A 4-value
+  // brace-init value-initializes this to false (the gamma path).
+  bool smooth_lut;
 
   static halftone_options text_default();
   static halftone_options graphics_default();

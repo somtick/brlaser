@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <vector>
 #include "../src/halftone.h"
+#include "../src/luts/smooth.h"
+#include "../src/screens/cluster45.h"
 
 typedef std::vector<uint8_t> vec;
 
@@ -211,7 +213,7 @@ const lest::test specification[] = {
     EXPECT(again == first);
   },
 
-  "smooth gradients gamma lightens midtones", [] {
+  "smooth gradients gamma fallback lightens midtones (smooth_lut=false)", [] {
     halftone_options o = {halftone_mode::smooth_gradients, 0.0, 1.3, 128};
     row_converter c(12, o);
     std::vector<uint8_t> row(12, 128);
@@ -227,6 +229,67 @@ const lest::test specification[] = {
     EXPECT(( wc.convert(white.data()) == vec{0x00, 0x00} ));
     EXPECT(( bc.convert(black.data()) == vec{0xFF, 0xF0} ));
     EXPECT(halftone_options::smooth_gradients_default().gamma == tuning::kSmoothGamma);
+  },
+
+  "smooth gradients LUT is monotone with pure endpoints", [] {
+    // Asserts the generated table directly (via src/luts/smooth.h).
+    EXPECT(( kSmoothToneLut[0] == 0u ));
+    EXPECT(( kSmoothToneLut[255] == 255u ));
+    for (int v = 1; v < 256; ++v)
+      EXPECT(( kSmoothToneLut[v] >= kSmoothToneLut[v - 1] ));
+  },
+
+  "smooth gradients LUT path screens kSmoothToneLut exactly", [] {
+    // For a uniform gray g over one 12x12 tile, the ink count equals the number
+    // of cluster cells below kSmoothToneLut[g] (plus the v==255 solid rule).
+    for (unsigned g : {64u, 128u, 192u}) {
+      halftone_options o = halftone_options::smooth_gradients_default(); // smooth_lut=true
+      row_converter c(12, o);
+      std::vector<uint8_t> row(12, static_cast<uint8_t>(g));
+      unsigned ones = 0;
+      for (int y = 0; y < 12; ++y) ones += count_bits(c.convert(row.data()));
+      const unsigned v = kSmoothToneLut[g];
+      unsigned expect = 0;
+      for (int y = 0; y < 12; ++y)
+        for (int x = 0; x < 12; ++x)
+          if (v == 255u || v > kCluster45[y][x]) ++expect;
+      EXPECT(( ones == expect ));
+    }
+  },
+
+  "smooth gradients LUT differs from gamma at midtones", [] {
+    halftone_options lut_o = halftone_options::smooth_gradients_default();  // smooth_lut=true
+    halftone_options gam_o = halftone_options::smooth_gradients_default();
+    gam_o.smooth_lut = false;                                               // gamma fallback
+    std::vector<uint8_t> row(12, 128);
+    row_converter lc(12, lut_o), gc(12, gam_o);
+    unsigned lones = 0, gones = 0;
+    for (int y = 0; y < 12; ++y) {
+      lones += count_bits(lc.convert(row.data()));
+      gones += count_bits(gc.convert(row.data()));
+    }
+    EXPECT(( lones != gones ));
+  },
+
+  "smooth gradients LUT keeps white and black pure", [] {
+    // Width 16 = exactly 2 bytes, no padding: white -> all zero, black -> all ink.
+    halftone_options o = halftone_options::smooth_gradients_default();
+    row_converter c(16, o);
+    std::vector<uint8_t> white(16, 0), black(16, 255);
+    EXPECT(( c.convert(white.data()) == vec(2, 0x00) ));
+    row_converter c2(16, o);
+    EXPECT(( c2.convert(black.data()) == vec(2, 0xFF) ));
+  },
+
+  "smooth gradients LUT handles odd widths", [] {
+    halftone_options o = halftone_options::smooth_gradients_default();
+    row_converter c(13, o);
+    std::vector<uint8_t> row(13, 128);
+    for (int y = 0; y < 3; ++y) {
+      vec out = c.convert(row.data());
+      EXPECT(out.size() == 2u);
+      EXPECT((out[1] & 0x07u) == 0u);   // trailing padding bits zero
+    }
   },
 
   "high contrast is a hard threshold", [] {

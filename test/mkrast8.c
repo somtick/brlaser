@@ -1,9 +1,11 @@
 /* Test helper: write a 600 dpi CUPS raster with uniform gray rows.
  * Usage: mkrast8 <out.raster> <width> <height> <gray 0-255> [bits=8]
  *                [int13=0] [int14=0] [int15=0] [pages=1] [int0=0] [int1=0]
+ *                [hwres=600]
  * int13 selects the print preset, int14/int15 set the LESSPAPERCURL /
  * FIXINTENSITYUP header integers, pages repeats the page, int0 selects the
- * Image dither and int1 the Diagram screen.
+ * Image dither, int1 the Diagram screen, and hwres the raster resolution
+ * (default 600; exercises the SmoothGradients 600-dpi LUT gate).
  */
 #include <cups/raster.h>
 #include <cups/cups.h>
@@ -15,7 +17,7 @@
 
 int main(int argc, char **argv) {
   if (argc < 5) {
-    fprintf(stderr, "usage: mkrast8 <out.raster> <width> <height> <gray> [bits=8] [int13] [int14] [int15] [pages] [int0] [int1]\n");
+    fprintf(stderr, "usage: mkrast8 <out.raster> <width> <height> <gray> [bits=8] [int13] [int14] [int15] [pages] [int0] [int1] [hwres=600]\n");
     return 2;
   }
   const char *path = argv[1];
@@ -29,6 +31,7 @@ int main(int argc, char **argv) {
   unsigned pages = argc > 9 ? (unsigned)strtoul(argv[9], NULL, 10) : 1;
   unsigned int0 = argc > 10 ? (unsigned)strtoul(argv[10], NULL, 10) : 0;
   unsigned int1 = argc > 11 ? (unsigned)strtoul(argv[11], NULL, 10) : 0;
+  unsigned hwres = argc > 12 ? (unsigned)strtoul(argv[12], NULL, 10) : 600;
   if (width == 0 || height == 0 || gray > 255 || (bits != 8 && bits != 1) || pages == 0) {
     fprintf(stderr, "mkrast8: invalid arguments\n");
     return 2;
@@ -46,8 +49,8 @@ int main(int argc, char **argv) {
   }
   cups_page_header2_t h;
   memset(&h, 0, sizeof(h));
-  h.HWResolution[0] = 600;
-  h.HWResolution[1] = 600;
+  h.HWResolution[0] = hwres;
+  h.HWResolution[1] = hwres;
   h.PageSize[0] = 595;
   h.PageSize[1] = 842;
   h.NumCopies = 1;

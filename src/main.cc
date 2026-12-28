@@ -145,8 +145,11 @@ halftone_options options_from_header(const cups_page_header2_t &header) {
       return header.cupsInteger[1] == 1
           ? halftone_options::diagram_clustered_default()
           : halftone_options::diagram_blue_noise_default();
-    case 4:
-      return halftone_options::smooth_gradients_default();
+    case 4: {
+      halftone_options o = halftone_options::smooth_gradients_default();
+      o.smooth_lut = static_cast<unsigned>(header.HWResolution[0]) == 600u;
+      return o;
+    }
     case 5:
       return halftone_options::high_contrast_default();
     default:

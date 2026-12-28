@@ -128,7 +128,7 @@ if cmp -s "$TMP/out_hc.prn" "$TMP/out_tc.prn"; then
   echo "case10: HighContrast identical to TextSharp"; exit 1
 fi
 
-# Case 11: SmoothGradients (gamma 1.3) differs from Diagram clustered (gamma 1.0).
+# Case 11: SmoothGradients (dot-gain LUT at 600 dpi) differs from Diagram clustered (gamma 1.0).
 "$MKRAST" "$TMP/smooth.raster" 64 32 128 8 4 0 0 1
 "$MKRAST" "$TMP/diag_cl.raster" 64 32 128 8 3 0 0 1 0 1
 set +e
@@ -172,6 +172,23 @@ grep -q 'PAGE: 2 1' "$TMP/err_two_bn" || { echo "case13: missing page 2"; cat "$
 [ -f "$TMP/two_bn.prn-1.pbm" ] && [ -f "$TMP/two_bn.prn-2.pbm" ] || { echo "case13: brdecode produced no page bitmaps"; cat "$TMP/br_two.err"; exit 1; }
 if ! cmp -s "$TMP/two_bn.prn-1.pbm" "$TMP/two_bn.prn-2.pbm"; then
   echo "case13: page 2 screen phase differs from page 1"; exit 1
+fi
+
+# Case 14: the SmoothGradients dot-gain LUT applies at 600 dpi and falls back
+# to gamma at other resolutions (600-dpi gate). cupsInteger[12]=0 so the HQ1200
+# encoder does not engage; only the tone curve and PJL resolution differ.
+"$MKRAST" "$TMP/smooth600.raster" 64 32 128 8 4 0 0 1 0 0 600
+"$MKRAST" "$TMP/smooth1200.raster" 64 32 128 8 4 0 0 1 0 0 1200
+set +e
+"$FILTER" 1 tester job 1 "" "$TMP/smooth600.raster" > "$TMP/out_smooth600.prn" 2> "$TMP/err_s600"
+rc_s600=$?
+"$FILTER" 1 tester job 1 "" "$TMP/smooth1200.raster" > "$TMP/out_smooth1200.prn" 2> "$TMP/err_s1200"
+rc_s1200=$?
+set -e
+[ "$rc_s600" -eq 0 ] && grep -q 'PAGE: 1 1' "$TMP/err_s600" || { echo "case14: SmoothGradients@600 failed"; cat "$TMP/err_s600"; exit 1; }
+[ "$rc_s1200" -eq 0 ] && grep -q 'PAGE: 1 1' "$TMP/err_s1200" || { echo "case14: SmoothGradients@1200 failed"; cat "$TMP/err_s1200"; exit 1; }
+if cmp -s "$TMP/out_smooth600.prn" "$TMP/out_smooth1200.prn"; then
+  echo "case14: 600 and 1200 SmoothGradients output identical (gate not applied)"; exit 1
 fi
 
 echo "test_8bit_e2e: OK"

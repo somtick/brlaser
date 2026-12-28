@@ -20,6 +20,7 @@
 #include <cmath>
 #include "screens/bluenoise128.h"
 #include "screens/cluster45.h"
+#include "luts/smooth.h"
 
 namespace {
 
@@ -66,7 +67,7 @@ halftone_options halftone_options::diagram_clustered_default() {
 
 halftone_options halftone_options::smooth_gradients_default() {
   halftone_options o = {halftone_mode::smooth_gradients, 0.0,
-                        tuning::kSmoothGamma, 128u};
+                        tuning::kSmoothGamma, 128u, true};
   return o;
 }
 
@@ -85,10 +86,15 @@ row_converter::row_converter(unsigned width_px, const halftone_options &options)
       next2_err_(static_cast<size_t>(width_px) + 3, 0),
       reverse_(false),
       row_(0) {
-  const double gamma = options_.gamma > 0.0 ? options_.gamma : 1.0;
-  for (int v = 0; v < 256; ++v) {
-    const double t = std::pow(v / 255.0, gamma) * 255.0;
-    lut_[static_cast<size_t>(v)] = clamp_u8(static_cast<int>(std::lround(t)));
+  if (options_.mode == halftone_mode::smooth_gradients && options_.smooth_lut) {
+    for (int v = 0; v < 256; ++v)
+      lut_[static_cast<size_t>(v)] = kSmoothToneLut[v];
+  } else {
+    const double gamma = options_.gamma > 0.0 ? options_.gamma : 1.0;
+    for (int v = 0; v < 256; ++v) {
+      const double t = std::pow(v / 255.0, gamma) * 255.0;
+      lut_[static_cast<size_t>(v)] = clamp_u8(static_cast<int>(std::lround(t)));
+    }
   }
 }
 
