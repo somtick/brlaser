@@ -92,3 +92,55 @@ fallback), this record, README updates.
   kinks from cross-row (spatial) jumps so a future gate does not conflate them.
 - **Scope:** this printer/paper/toner, 600 dpi, SmoothGradients 12×12
   clustered-dot screen. Re-fit with `tools/fit_lut.py` if any of those change.
+
+## LUT v1 re-fit + confirmation print (2026-12-28)
+
+Follow-up after v0 landed (final-review Minor 1: plateau steps can band smooth
+gradients). Re-fit from the clean v2 scan and validate with a confirmation print.
+
+**Re-fit.** `tools/fit_lut.py measurements/scans/lut-ramp-v1.png --layout v2
+--transform-lut <v0>` — recovers screen coverage through LUT v0 and fits the
+isotonic inverse from the unbiased, per-row-anchored 2%-step data (v0 was fit
+from the biased legacy 5%-step ramp-g14 scan).
+
+**Plateau smoothing (offline array comparison).** v0's five mid-range plateau
+steps collapse in v1:
+
+| adjacent step | v0 | v1 |
+|---|---|---|
+| v47→48 (~19%) | +11 | +0 |
+| v98→99 (~39%) | +14 | +0 |
+| v156→157 (~62%) | +15 | +1 |
+| v208→209 (~82%) | +16 | +1 |
+| v244→246 (~96%) | +11/+20 | +2 |
+| max step | 20 | 10 |
+
+Both monotone with pure endpoints. v1 differs from v0 by mean |6.33| (max 27 at
+v248) and carries a cluster of moderate +7..+10 steps at v249-255 (~98-100%
+coverage — near-solid, banding not visible there).
+
+**Confirmation print.** Printed the v2 sheet through `DCP1610W_brlaser` with v1
+installed (`-t lut-v1-confirm`), scanned `lut-v1-confirm.png` (600 dpi, same day
+as the v0 round). Gate:
+
+| metric | v0 | v1 | threshold |
+|---|---|---|---|
+| MAE(10-90) | 4.53 | 2.68 | <=5.5 |
+| err@80% | 2.44 | 0.53 | <=8 |
+| err@10% | 1.10 | 0.24 | <=4 |
+| kinks | 5 | 3 | 0 (spatial, out of scope) |
+
+Regions: highlights 3.18->1.43, midtones 5.66->2.67, shadows 3.76->2.61. The
+gate line still reads FAIL on kinks — the same cross-row spatial artifact ruled
+out of scope for v0 (Minor 3) — but v1 improved every tone metric substantially
+on a same-day print.
+
+**Decision.** Adopted v1 (partner Option 1: confirmation print, adopt if the
+MAE-decided gate is clean). v1 is smoother on plateaus and far more accurate on
+tone; the kink FAIL is the known out-of-scope spatial item. `src/luts/smooth.h`
+is now LUT v1.
+
+**Provenance.** The committed header's "Transform: LUT smooth.h" refers to LUT
+v0 (the smooth.h before this commit; v0 is in git at ccd82fc), and "Source scan:
+lut-ramp-v1.png" is the v0 print this re-fit inverted. Validation print job:
+`lut-v1-confirm` (2026-12-28).
