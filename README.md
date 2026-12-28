@@ -47,9 +47,13 @@ The PPD requests 8-bit grayscale raster from macOS and the filter performs the
   (default) or `ClusteredDot` (45-degree clustered-dot tile). Automatically
   selects HQ1200 (1200x1200 raster; PJL `RESOLUTION=1200`,
   `PAPERFEEDSPEED=FULL`).
-* `SmoothGradients` - 45-degree clustered-dot AM screening with dot-gain gamma
-  compensation (`kSmoothGamma = 1.40`): gradual tonal ramps, visible
-  clustered-dot texture.
+* `SmoothGradients` - 45-degree clustered-dot AM screening with a calibrated
+  dot-gain LUT (`src/luts/smooth.h`, fit from a printed/scanned ramp): corrects
+  the measured shadow compression and highlight washout at 600 dpi (an 80%
+  target prints ~82% instead of ~96%; 10% prints ~11% instead of ~2%). At other
+  resolutions (e.g. HQ1200) it falls back to the old gamma (`kSmoothGamma =
+  1.40`). Gradual tonal ramps, visible clustered-dot texture; see
+  `measurements/lut.md`.
 * `HighContrast` - zero-dither hard threshold at 50% (gamma 1.0, no
   sharpening): pure black/white only.
 
@@ -79,13 +83,15 @@ Calibration
 `measurements/baseline.md` and `measurements/calibration.md` record printed and
 scanned comparisons of text sharpness (600 dpi scans via `tools/scan-page.m`
 with ImageCaptureCore) against Brother's driver and stock brlaser.
-`measurements/hq1200.md` records the HQ1200 geometry gate, and
-`measurements/presets.md` the preset validation sheets and dot-gain fit.
-Tools: `tools/make-test-sheet.swift` / `build-test-sheet.sh` (typography),
-`tools/make-ramp-sheet.swift` + `tools/fit_dotgain.py` (dot-gain ramp),
-`tools/make-mode-sheet.swift` (preset sheet), `tools/measure-sheet.py` (scale),
-`tools/gen_screens.cc` (regenerates the blue-noise/clustered-dot tables).
-Tuning defaults live in `src/tuning.h`.
+`measurements/hq1200.md` records the HQ1200 geometry gate,
+`measurements/presets.md` the preset validation sheets and dot-gain fit, and
+`measurements/lut.md` the SmoothGradients dot-gain LUT calibration and bench
+gate. Tools: `tools/make-test-sheet.swift` / `build-test-sheet.sh` (typography),
+`tools/make-ramp-sheet.swift` + `tools/fit_dotgain.py` (legacy dot-gain ramp),
+`tools/make-ramp-sheet2.swift` + `tools/ramp-sheet-v2.json` + `tools/fit_lut.py`
+(anchored ramp sheet + LUT fit/gate), `tools/make-mode-sheet.swift` (preset
+sheet), `tools/measure-sheet.py` (scale), `tools/gen_screens.cc` (regenerates
+the blue-noise/clustered-dot tables). Tuning defaults live in `src/tuning.h`.
 
 Limitations
 -----------
@@ -95,11 +101,15 @@ Limitations
 * Manual duplex only (the printer has no automatic duplex unit), no AirPrint,
   no color.
 * High-frequency screens (`Image` blue noise/Atkinson, `Diagram` blue noise)
-  show heavy dot gain in midtones/shadows on this engine; `SmoothGradients`
-  dot-gain compensation is a single gamma: residual mean absolute error is
-  ~7.5 coverage points on the calibration ramp because of page-wide density
-  variation (~8-10 points left vs right) and non-linear shadow compression
-  (80% target prints ~95%). A calibrated LUT is a possible follow-up.
+  show heavy dot gain in midtones/shadows on this engine and are not yet
+  dot-gain corrected (a per-mode LUT — approach B — is a follow-up).
+  `SmoothGradients` now uses a calibrated 600-dpi dot-gain LUT that fixes the
+  shadow compression (80% target prints ~82%, was ~95%) and highlight washout
+  (10% prints ~11%, was ~2%); residual MAE ~4.5 coverage points. The remaining
+  error is spatial density non-uniformity a 1D LUT cannot fix (~8-10 points left
+  vs right, plus row-to-row vertical variation that shows as banding at ramp
+  sheet row boundaries). Correcting that needs a 2D/position map (approach C),
+  deferred; see `measurements/lut.md`.
 * GPL-2.0-or-later: if you redistribute a binary, provide the source.
 * CUPS warns that printer drivers/PPDs are deprecated; macOS 27 still supports
   them. If a future macOS drops PPD drivers, the filter code can be wrapped in
